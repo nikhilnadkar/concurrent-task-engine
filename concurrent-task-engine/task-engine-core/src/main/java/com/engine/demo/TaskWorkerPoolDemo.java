@@ -62,6 +62,8 @@ public class TaskWorkerPoolDemo {
         // Allow demo tasks to finish.
         Thread.sleep(6000);
 
+        pool.getMetrics().printMetrics();
+
         pool.shutdown();
     }
 

@@ -1,5 +1,6 @@
 package com.engine.executor;
 
+import com.engine.metrics.TaskMetrics;
 import com.engine.model.TaskSubmission;
 import com.engine.queue.PriorityBlockingTaskQueue;
 import com.engine.worker.TaskProcessor;
@@ -12,24 +13,41 @@ import java.util.Objects;
 public class TaskWorkerPool {
     private final PriorityBlockingTaskQueue queue;
     private final TaskProcessor taskProcessor;
+    private final TaskMetrics metrics;
     private final List<Thread> workers = new ArrayList<>();
 
     private boolean started;
     private boolean shutdown;
 
+    public TaskWorkerPool(
+            int workerCount,
+            PriorityBlockingTaskQueue queue,
+            TaskProcessor taskProcessor
+    ) {
+        this(
+                workerCount,
+                queue,
+                taskProcessor,
+                new TaskMetrics()
+        );
+    }
+
     public TaskWorkerPool(int workerCount,
                           PriorityBlockingTaskQueue queue,
-                          TaskProcessor taskProcessor) {
+                          TaskProcessor taskProcessor,
+                          TaskMetrics metrics
+                          ) {
         if(workerCount <= 0) {
             throw new IllegalArgumentException("Worker count must be greater than zero");
         }
         this.queue = Objects.requireNonNull(queue);
         this.taskProcessor = Objects.requireNonNull(taskProcessor);
+        this.metrics = Objects.requireNonNull(metrics);
 
         for(int i=1; i<=workerCount; i++) {
             String workerName = "task-worker-" + i;
 
-            TaskWorker worker = new TaskWorker(workerName, queue, taskProcessor);
+            TaskWorker worker = new TaskWorker(workerName, queue, taskProcessor,  metrics);
             workers.add(new Thread(worker, workerName));
         }
     }
@@ -55,7 +73,17 @@ public class TaskWorkerPool {
                 throw new IllegalStateException("Worker pool is not accepting tasks");
             }
         }
-        queue.put(submission);
+        // Count the submission before making it visible
+        // to workers, so a fast worker cannot finish first.
+        metrics.incrementSubmittedTasks();
+        try {
+            queue.put(submission);
+        } catch (InterruptedException e) {
+            // The queue did not accept this submission.
+            metrics.decrementSubmittedTasks();
+            throw e;
+        }
+
     }
 
     public synchronized void shutdown() {
@@ -69,5 +97,8 @@ public class TaskWorkerPool {
     }
     public int workerCount() {
         return workers.size();
+    }
+    public TaskMetrics getMetrics() {
+        return metrics;
     }
 }
